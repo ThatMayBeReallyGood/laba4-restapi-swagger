@@ -8,6 +8,7 @@ bp = Blueprint('exhibitions', __name__)
 SORTABLE = {'id', 'title', 'museum', 'city', 'year',
             'exhibits_count', 'ticket_price', 'visitors_month'}
 NUMERIC = ('year', 'exhibits_count', 'ticket_price', 'visitors_month')
+FIELDS = list(SORTABLE) + list(NUMERIC)
 
 @bp.route('/exhibitions', methods=['GET'])
 def list_exhibitions():
@@ -166,6 +167,83 @@ def update_exhibition(ex_id):
         clean,
     )
     db.commit()
+    row = db.execute('SELECT * FROM exhibitions WHERE id = ?', (ex_id,)).fetchone()
+    return jsonify(dict(row)), 200
+
+@bp.route('/exhibitions/<int:ex_id>', methods=['PATCH'])
+def patch_exhibition(ex_id):
+    """
+    Частично обновить выставку по идентификатору
+    ---
+    tags:
+      - Выставки
+    parameters:
+      - name: ex_id
+        in: path
+        type: integer
+        required: true
+        description: Идентификатор выставки
+      - name: body
+        in: body
+        required: true
+        schema:
+          type: object
+          properties:
+            title:
+              type: string
+            museum:
+              type: string
+            city:
+              type: string
+            year:
+              type: integer
+            exhibits_count:
+              type: integer
+            ticket_price:
+              type: number
+            visitors_month:
+              type: integer
+    responses:
+      200:
+        description: Обновлённая выставка
+        schema:
+          $ref: '#/definitions/Exhibition'
+      400:
+        description: Ошибки валидации полей
+        schema:
+          $ref: '#/definitions/Errors'
+      404:
+        description: Выставка не найдена
+        schema:
+          $ref: '#/definitions/Error'
+    """
+    db = get_db()
+    row = db.execute('SELECT * FROM exhibitions WHERE id = ?', (ex_id,)).fetchone()
+    if row is None:
+        return jsonify({'error': 'Выставка не найдена'}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        clean, errors = validate_exhibition(data)
+        return jsonify({'errors': errors}), 400
+
+    updated = dict(row)
+    updated.update(data)
+    clean, errors = validate_exhibition(updated)
+    if errors:
+        return jsonify({'errors': errors}), 400
+
+    assert clean is not None
+    changed_fields = {field: clean[field] for field in data if field in clean and clean[field] != row[field]}
+    if changed_fields:
+        assignments = ', '.join(f'{field} = :{field}' for field in changed_fields)
+        changed_fields['id'] = ex_id
+        db.execute(
+            f'UPDATE exhibitions SET {assignments} WHERE id = :id',
+            changed_fields,
+        )
+        db.commit()
+
     row = db.execute('SELECT * FROM exhibitions WHERE id = ?', (ex_id,)).fetchone()
     return jsonify(dict(row)), 200
 
